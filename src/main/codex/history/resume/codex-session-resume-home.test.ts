@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -23,7 +23,7 @@ afterEach(() => {
 })
 
 describe('resolveTrustedCodexSessionResumeHome', () => {
-  it('rejects unsafe or unrelated Windows namespace paths before probing files', () => {
+  it('rejects unsafe or unrelated Windows namespace paths before probing files', async () => {
     const fileIsRegular = vi.fn((): boolean => true)
     const trustedCodexHomes = ['C:\\Users\\Example\\.codex']
     const rejectedPaths = [
@@ -36,67 +36,67 @@ describe('resolveTrustedCodexSessionResumeHome', () => {
     ]
 
     for (const transcriptPath of rejectedPaths) {
-      expect(
+      await expect(
         resolveTrustedCodexSessionResumeHome({
           transcriptPath,
           trustedCodexHomes,
           fileIsRegular
         })
-      ).toBeNull()
+      ).resolves.toBeNull()
     }
     expect(fileIsRegular).not.toHaveBeenCalled()
   })
 
   // Comparison normalization must not change paths used for file access.
 
-  it('rejects paths outside trusted homes or outside the rollout layout', () => {
+  it('rejects paths outside trusted homes or outside the rollout layout', async () => {
     const fileIsRegular = vi.fn((): boolean => true)
-    expect(
+    await expect(
       resolveTrustedCodexSessionResumeHome({
         transcriptPath: '/tmp/sessions/2026/07/20/rollout-a.jsonl',
         trustedCodexHomes: ['/Users/example/.codex'],
         fileIsRegular
       })
-    ).toBeNull()
-    expect(
+    ).resolves.toBeNull()
+    await expect(
       resolveTrustedCodexSessionResumeHome({
         transcriptPath: '/Users/example/.codex/sessions/index.jsonl',
         trustedCodexHomes: ['/Users/example/.codex'],
         fileIsRegular
       })
-    ).toBeNull()
-    expect(
+    ).resolves.toBeNull()
+    await expect(
       resolveTrustedCodexSessionResumeHome({
         transcriptPath:
           '/Users/example/.codex/sessions/2026/07/20/rollout-a/../../../../outside.jsonl',
         trustedCodexHomes: ['/Users/example/.codex'],
         fileIsRegular
       })
-    ).toBeNull()
+    ).resolves.toBeNull()
     expect(fileIsRegular).not.toHaveBeenCalled()
   })
 
-  it('requires the transcript provenance to name a regular rollout file', () => {
+  it('requires the transcript provenance to name a regular rollout file', async () => {
     const homePath = mkdtempSync(join(tmpdir(), 'orca-codex-resume-home-'))
     tempRoots.push(homePath)
     const rolloutDirectory = join(homePath, 'sessions', '2026', '07', '20', 'rollout-a.jsonl')
     mkdirSync(rolloutDirectory, { recursive: true })
 
-    expect(
+    await expect(
       resolveTrustedCodexSessionResumeHome({
         transcriptPath: rolloutDirectory,
         trustedCodexHomes: [homePath]
       })
-    ).toBeNull()
+    ).resolves.toBeNull()
 
     const rolloutFile = join(homePath, 'sessions', '2026', '07', '20', 'rollout-b.jsonl')
     writeFileSync(rolloutFile, '{}\n')
-    expect(
+    await expect(
       resolveTrustedCodexSessionResumeHome({
         transcriptPath: rolloutFile,
         trustedCodexHomes: [homePath]
       })
-    ).toBe(homePath)
+    ).resolves.toBe(homePath)
   })
 
   it('follows Codex when a persisted plain rollout was compressed in place', async () => {
@@ -195,6 +195,34 @@ describe('resolveCodexSessionResumeProvenance', () => {
     writeFileSync(rolloutPath, 'rollout')
     return { homePath, rolloutPath }
   }
+
+  it('resumes the canonical rollout path Codex reports under a linked home or sessions folder', async () => {
+    const sessionId = '019f81b9-19a9-7651-a8d1-352d9420bd11'
+    const real = writeRollout(sessionId)
+    const root = mkdtempSync(join(tmpdir(), 'orca-codex-resume-provenance-'))
+    tempRoots.push(root)
+    const linkedHome = join(root, '.codex')
+    const accountHome = join(root, 'account')
+    symlinkSync(real.homePath, linkedHome, 'junction')
+    mkdirSync(accountHome)
+    symlinkSync(join(real.homePath, 'sessions'), join(accountHome, 'sessions'), 'junction')
+    const rolloutTail = join('2026', '07', '20', `rollout-2026-07-20T12-00-00-${sessionId}.jsonl`)
+
+    for (const homePath of [linkedHome, accountHome]) {
+      await expect(
+        resolveCodexSessionResumeProvenance({
+          sessionId,
+          transcriptPath: realpathSync.native(real.rolloutPath),
+          trustedCodexHomes: [homePath],
+          ...withoutHomeRanking
+        })
+      ).resolves.toEqual({
+        outcome: 'resume',
+        homePath,
+        transcriptPath: join(homePath, 'sessions', rolloutTail)
+      })
+    }
+  })
 
   it('starts fresh for a rollout file that really exists under a home Orca no longer trusts', async () => {
     const sessionId = '019f81b9-19a9-7651-a8d1-352d9420bd11'

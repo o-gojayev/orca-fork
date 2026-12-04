@@ -1,4 +1,5 @@
 import { lstatSync, statSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   getRuntimePathBasename,
@@ -58,6 +59,25 @@ function isRegularFile(filePath: string): boolean {
   }
 }
 
+// Codex canonicalizes CODEX_HOME, so a linked home or sessions folder reports the link target.
+async function trustedRolloutPathUnderSessionsRoot(
+  sessionsRoot: string,
+  filePath: string
+): Promise<string | null> {
+  if (isCodexRolloutInsideSessionsRoot(sessionsRoot, filePath)) {
+    return filePath
+  }
+  let canonicalSessionsRoot: string
+  try {
+    canonicalSessionsRoot = await realpath(sessionsRoot)
+  } catch {
+    return null
+  }
+  const relativePath = codexDatedRolloutRelativePath(canonicalSessionsRoot, filePath)
+  // Keep the trusted spelling so later steps match the rollout against this home again.
+  return relativePath ? join(sessionsRoot, relativePath) : null
+}
+
 function resolveExistingRolloutPath(
   transcriptPath: string,
   fileIsRegular: (filePath: string) => boolean
@@ -77,23 +97,26 @@ function resolveExistingRolloutPath(
   return fileIsRegular(compressedPath) ? compressedPath : null
 }
 
-function resolveTrustedCodexSessionResume(args: {
+async function resolveTrustedCodexSessionResume(args: {
   transcriptPath: string | undefined
   trustedCodexHomes: readonly string[]
   fileIsRegular?: (filePath: string) => boolean
-}): { homePath: string; transcriptPath: string } | null {
+}): Promise<{ homePath: string; transcriptPath: string } | null> {
   const persistedPath = args.transcriptPath?.trim()
   if (!persistedPath) {
     return null
   }
 
   for (const homePath of args.trustedCodexHomes) {
-    const sessionsRoot = join(homePath, 'sessions')
-    if (!isCodexRolloutInsideSessionsRoot(sessionsRoot, persistedPath)) {
+    const trustedPath = await trustedRolloutPathUnderSessionsRoot(
+      join(homePath, 'sessions'),
+      persistedPath
+    )
+    if (!trustedPath) {
       continue
     }
     const transcriptPath = resolveExistingRolloutPath(
-      persistedPath,
+      trustedPath,
       args.fileIsRegular ?? isRegularFile
     )
     if (transcriptPath) {
@@ -111,12 +134,12 @@ export function trustedCodexResumeHomes(
   return [systemHomePath, ...runtimeHome.getHostCodexHomePathsForSessionDiscovery()]
 }
 
-export function resolveTrustedCodexSessionResumeHome(args: {
+export async function resolveTrustedCodexSessionResumeHome(args: {
   transcriptPath: string | undefined
   trustedCodexHomes: readonly string[]
   fileIsRegular?: (filePath: string) => boolean
-}): string | null {
-  return resolveTrustedCodexSessionResume(args)?.homePath ?? null
+}): Promise<string | null> {
+  return (await resolveTrustedCodexSessionResume(args))?.homePath ?? null
 }
 
 /** Recognize rejected Codex provenance even under a removed or untrusted home. */
@@ -231,7 +254,7 @@ export async function findTrustedCodexSessionResume(args: {
   fileIsRegular?: (filePath: string) => boolean
   listSessionFiles?: (sessionsRoot: string) => AsyncIterable<string>
 }): Promise<{ homePath: string; transcriptPath: string } | null> {
-  const directSession = resolveTrustedCodexSessionResume(args)
+  const directSession = await resolveTrustedCodexSessionResume(args)
   if (directSession) {
     return directSession
   }
