@@ -25,6 +25,9 @@ export function launchAppArgs(serial: string, packageName: string, activity?: st
     packageName,
     '-c',
     'android.intent.category.LAUNCHER',
+    // monkey refuses to start when system keys get a weight but the device has no physical ones.
+    '--pct-syskeys',
+    '0',
     '1'
   ]
 }
