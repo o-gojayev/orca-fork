@@ -12,12 +12,26 @@ type Addon = {
 }
 
 const addonRequire = createRequire(import.meta.url)
+const nativeBuildEntry: {
+  loadedNativeBuildDir: (packageDir: string, moduleName: string) => string
+} = addonRequire('../../../config/scripts/native-build/node-addons/native-build-entry.cjs')
+
+// The patched loader prefers the shared build/orca-napi-<platform>-<arch> slot; build/Release
+// in a shared pnpm store keeps the unpatched prebuild, so inspect what the app actually loads.
+function loadedAddonPath(): string {
+  const packageEntry = addonRequire.resolve('@vscode/windows-process-tree')
+  return join(
+    nativeBuildEntry.loadedNativeBuildDir(
+      join(packageEntry, '..', '..'),
+      '@vscode/windows-process-tree'
+    ),
+    'windows_process_tree.node'
+  )
+}
 
 function loadAddon(): Addon {
-  const packageEntry = addonRequire.resolve('@vscode/windows-process-tree')
-  return addonRequire(
-    join(packageEntry, '..', '..', 'build', 'Release', 'windows_process_tree.node')
-  ) as Addon
+  const addon: Addon = addonRequire(loadedAddonPath())
+  return addon
 }
 
 // Windows must load our binary: the unpatched prebuilt emits identical text and would pass if skipped.
@@ -46,10 +60,7 @@ describe.runIf(process.platform === 'win32')('windows-process-tree command line 
 
   it('was built from the patched source, not the published prebuild', () => {
     // Import inspection distinguishes patched binaries; successful require and matching output cannot.
-    const packageEntry = addonRequire.resolve('@vscode/windows-process-tree')
-    const binary = readFileSync(
-      join(packageEntry, '..', '..', 'build', 'Release', 'windows_process_tree.node')
-    )
+    const binary = readFileSync(loadedAddonPath())
     expect(binary.includes('ReadProcessMemory')).toBe(false)
   })
 
