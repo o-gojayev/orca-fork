@@ -28,6 +28,70 @@ describe('orchestration mutation recovery', () => {
     }
   )
 
+  it.runIf(process.platform === 'win32')(
+    'round trips Windows PowerShell recovery argv and stdin across PowerShell 5.1 and pwsh modes',
+    async () => {
+      const values = [
+        'with spaces',
+        'say "hi"',
+        'path C:\\dir\\',
+        'path C:\\dir\\" end "q"',
+        '',
+        'line1\nline2',
+        "apostrophe's",
+        'literal $(do-not-run)'
+      ]
+      const command = renderCommand(
+        [
+          process.execPath,
+          '-e',
+          'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>console.log(JSON.stringify({argv:process.argv.slice(1),stdin:s.trim()})))',
+          ...values
+        ],
+        'win32',
+        { ORCA_TERMINAL_WINDOWS_SHELL: 'powershell.exe' }
+      )
+      const expectedUnpiped = { argv: values, stdin: '' }
+      const expectedPiped = { argv: values, stdin: 'from stdin' }
+
+      const ps5 = await runProcess({
+        program: 'powershell.exe',
+        args: ['-NoProfile', '-NonInteractive', '-Command', `${command}; 'from stdin' | ${command}`]
+      })
+      expect(ps5).toMatchObject({ code: 0, stderr: '', timedOut: false })
+      expect(
+        ps5.stdout
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => JSON.parse(line))
+      ).toEqual([expectedUnpiped, expectedPiped])
+
+      const pwsh = await runProcess({
+        program: 'pwsh.exe',
+        args: [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `foreach ($m in 'Windows','Standard','Legacy') { $PSNativeCommandArgumentPassing = $m; ${command} }; 'from stdin' | ${command}`
+        ]
+      }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') {
+          return null
+        }
+        throw error
+      })
+      if (pwsh) {
+        expect(pwsh).toMatchObject({ code: 0, stderr: '', timedOut: false })
+        expect(
+          pwsh.stdout
+            .trim()
+            .split(/\r?\n/)
+            .map((line) => JSON.parse(line))
+        ).toEqual([expectedUnpiped, expectedUnpiped, expectedUnpiped, expectedPiped])
+      }
+    }
+  )
+
   it.each([
     [
       'split',
@@ -139,6 +203,18 @@ describe('orchestration mutation recovery', () => {
 
     expect(rendered).toBe(
       'orca-dev orchestration send --on devB --subject "two words" "--note=100"^%" safe" --retry-request request_slow'
+    )
+  })
+
+  it('keeps plain Windows PowerShell recovery commands unwrapped', () => {
+    const rendered = renderCommand(
+      ['orca', 'orchestration', 'request-show', '--request', 'request_slow', '--json'],
+      'win32',
+      { ORCA_TERMINAL_WINDOWS_SHELL: 'pwsh.exe' }
+    )
+
+    expect(rendered).toBe(
+      "& 'orca' 'orchestration' 'request-show' '--request' 'request_slow' '--json'"
     )
   })
 })
