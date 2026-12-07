@@ -4,7 +4,8 @@ import type { RuntimePtyWorktreeRecord } from '../records/runtime-terminal-state
 
 import {
   extractLastOsc7Uri,
-  extractOscScanTail
+  extractOscScanTail,
+  extractPartialOsc7Prefix
 } from '../../../daemon/emulation/osc7-uri-extraction'
 import { parseFileUriPathParts } from '../../../daemon/emulation/osc7-file-uri'
 import { extractUncShareHost } from '../../../../shared/file-access/unc-host'
@@ -17,6 +18,8 @@ import type { ParsedAgentStatusPayload } from '../../../../shared/agent-status/c
 import { isAgentStatusHeldOpenByChildWork } from '../../../../shared/agent-status/lifecycle/agent-lead-status-fold'
 import { AGENT_STATUS_STALE_AFTER_MS } from '../../../../shared/agent-status/contracts/agent-status-freshness'
 import { lapsedProgramStatusChildHold } from '../../../../shared/program-status/agent-status-projector'
+
+const OSC7_START = '\x1b]7;'
 
 // Why: programs report only changes, so a long `working` renews its row inside AGENT_STATUS_STALE_AFTER_MS.
 const PROGRAM_STATUS_LEASE_RENEWAL_MS = 10 * 60 * 1000
@@ -38,7 +41,20 @@ export abstract class OrcaRuntimeWithCreateTerminalSideEffectCommandCodeDetector
     data: string
   ): { path: string; hostname: string } | null {
     const previousTail = this.osc7ScanTailByPtyId.get(ptyId)
-    if (!previousTail && !data.includes('\x1b]7;')) {
+    const holdsStart = previousTail
+      ? previousTail.includes(OSC7_START) ||
+        `${previousTail.slice(-3)}${data.slice(0, 3)}`.includes(OSC7_START)
+      : false
+    if (!holdsStart && !data.includes(OSC7_START)) {
+      // Why: no report start in the tail, at the seam or in this chunk, so keep only a split start.
+      const partialStart = extractPartialOsc7Prefix(
+        data.length >= 3 || !previousTail ? data : `${previousTail.slice(-3)}${data}`
+      )
+      if (partialStart) {
+        this.osc7ScanTailByPtyId.set(ptyId, partialStart)
+      } else if (previousTail) {
+        this.osc7ScanTailByPtyId.delete(ptyId)
+      }
       return null
     }
     const input = `${previousTail ?? ''}${data}`
