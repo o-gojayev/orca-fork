@@ -67,15 +67,12 @@ export function extractLastOsc7Uri(data: string): string | null {
 
 export function extractOscScanTail(input: string, limit: number): string {
   const lastOsc = input.lastIndexOf('\x1b]')
-  const lastEscape = input.endsWith('\x1b') ? input.length - 1 : -1
-  const start = Math.max(lastOsc, lastEscape)
-  if (start === -1) {
-    return ''
+  if (lastOsc !== -1) {
+    const suffix = input.slice(lastOsc)
+    // Why: a trailing ESC inside an open OSC may be the first half of its ST, so keep the whole OSC.
+    if (!suffix.includes('\x07') && !suffix.includes('\x1b\\')) {
+      return suffix.slice(-limit)
+    }
   }
-
-  const suffix = input.slice(start)
-  if (suffix.includes('\x07') || suffix.includes('\x1b\\')) {
-    return ''
-  }
-  return suffix.slice(-limit)
+  return input.endsWith('\x1b') ? '\x1b' : ''
 }
