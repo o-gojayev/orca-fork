@@ -221,4 +221,24 @@ describe('editor save queue: format on save', () => {
     expect(store.getState().openFiles[0].isDirty).toBe(false)
     expect(store.getState().editorDrafts.a).toBeUndefined()
   })
+
+  it('keeps the model text as unsaved when the user undoes the formatted edit during the write', async () => {
+    const { state, model } = fakeModel(UNFORMATTED)
+    unregisterModel = registerModel(model)
+    const release = holdNextWrite(disk)
+
+    const saving = queue.queueSave(store.getState().openFiles[0], UNFORMATTED, 'user')
+    await flush()
+    expect(state.text).toBe(FORMATTED)
+    state.text = UNFORMATTED
+    store.getState().clearEditorDraft('a')
+    store.getState().markFileDirty('a', false)
+    release()
+    await saving
+
+    expect(disk.files.get(PATH)).toBe(FORMATTED)
+    expect(state.text).toBe(UNFORMATTED)
+    expect(store.getState().editorDrafts.a).toBe(UNFORMATTED)
+    expect(store.getState().openFiles[0].isDirty).toBe(true)
+  })
 })

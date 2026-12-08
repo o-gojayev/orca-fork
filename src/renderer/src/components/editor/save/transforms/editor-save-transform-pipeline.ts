@@ -15,19 +15,21 @@ export function editorSaveTransform(
     throw request.invocation.error
   }
   const { operation } = request.invocation
+  const assertCurrent = (): void => {
+    operation.assertAuthorityCurrent()
+    if (request.discardGeneration.discarded) {
+      throw new EditorSaveDiscardedError()
+    }
+  }
   const formatted = editorFormatOnSave(
     store,
     file,
     operation.mutationContext(),
     request.trigger,
     text,
-    () => {
-      operation.assertAuthorityCurrent()
-      if (request.discardGeneration.discarded) {
-        throw new EditorSaveDiscardedError()
-      }
-    }
+    assertCurrent
   )
-  const hook = (content: string) => editorSavePluginHook(store, file, request.trigger, content)
+  const hook = (content: string) =>
+    editorSavePluginHook(store, file, request.trigger, content, assertCurrent)
   return formatted ? formatted.then((content) => hook(content) ?? content) : hook(text)
 }

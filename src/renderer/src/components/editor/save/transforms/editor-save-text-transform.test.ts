@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { OpenFile } from '@/store/slices/editor/types/open-file'
 import { createEditorStore } from '../../autosave/editor-autosave-controller-test-fixture'
-import { registerPendingEditorFlush } from '../flush/editor-pending-flush'
+import { registerEditorFrameFlush, registerPendingEditorFlush } from '../flush/editor-pending-flush'
 import { fakeModel, registerModel } from '../queue/editor-save-model-fixture'
+import { applyEditorSavePluginHook } from './editor-save-plugin-hook'
 import { adoptEditorSaveText } from './editor-save-text-transform'
 
 const BEFORE = 'x  =  1\n'
@@ -26,6 +27,7 @@ describe('adoptEditorSaveText', () => {
   afterEach(() => {
     cleanups.splice(0).forEach((cleanup) => cleanup())
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   function setup(openFiles: OpenFile[]) {
@@ -119,5 +121,42 @@ describe('adoptEditorSaveText', () => {
     expect(store.getState().editorDrafts.a).toBe(AFTER)
     expect(store.getState().editorDrafts.b).toBe(AFTER)
     expect(store.getState().openFiles.map((file) => file.isDirty)).toEqual([true, true])
+  })
+
+  it.each([
+    { frameFlushed: false, adopted: false },
+    { frameFlushed: true, adopted: true }
+  ])(
+    'adopts the formatted text into a clean buffer only when its frames flushed ($frameFlushed)',
+    async ({ frameFlushed, adopted }) => {
+      const store = setup([tab('a')])
+      const { state, model } = fakeModel(BEFORE)
+      cleanups.push(
+        registerModel(model),
+        registerEditorFrameFlush('a', async () => frameFlushed)
+      )
+
+      await adoptEditorSaveText(store, 'a', BEFORE, AFTER)
+
+      expect(state.text).toBe(adopted ? AFTER : BEFORE)
+      expect(store.getState().editorDrafts.a).toBe(adopted ? AFTER : undefined)
+    }
+  )
+
+  it('leaves a clean buffer alone when a plugin save finishes after the save was discarded', async () => {
+    const store = setup([tab('a')])
+    vi.stubGlobal('window', {
+      api: { plugins: { editorSaveHook: async () => ({ kind: 'allow', text: AFTER }) } }
+    })
+    const discarded = new Error('discarded')
+
+    await expect(
+      applyEditorSavePluginHook(store, tab('a'), BEFORE, () => {
+        throw discarded
+      })
+    ).rejects.toBe(discarded)
+
+    expect(store.getState().editorDrafts.a).toBeUndefined()
+    expect(store.getState().openFiles[0].isDirty).toBe(false)
   })
 })

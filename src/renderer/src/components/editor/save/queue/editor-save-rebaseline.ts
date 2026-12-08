@@ -19,6 +19,8 @@ import {
   noteEditorBaselineWrite,
   waitForEditorBaselineRestamp
 } from './editor-save-disk-precondition'
+import { openSaveModel } from '../transforms/editor-save-text-transform'
+import { normalizeToModelEol } from '../../model-lifetime/buffer-text/monaco-content-sync'
 import { noteEditorConflictReport } from '../../external-changes/editor-conflict-report-count'
 
 export function setModelExternalMutation(
@@ -52,6 +54,18 @@ export function waitForModelBaselineRestamps(state: AppState, file: OpenFile): P
   return Promise.all(tabs.map((sibling) => waitForEditorBaselineRestamp(sibling.id)))
 }
 
+/** A clean record's open model text when it no longer matches the saved text, e.g. an Undo of the formatter's edit while the write ran; it is unsaved. */
+function undoneModelText(state: AppState, file: OpenFile, saved: string): string | undefined {
+  if (state.editorDrafts[file.id] !== undefined) {
+    return undefined
+  }
+  const { model } = openSaveModel(state, file)
+  const live = model?.getValue()
+  return model && live !== undefined && live !== normalizeToModelEol(saved, model, live)
+    ? live
+    : undefined
+}
+
 /** Publish baseline, dirty state and drafts together; a completed write never changes another host's record. */
 export function settleEditorRecordAfterWrite(
   store: AppStoreApi,
@@ -77,7 +91,8 @@ export function settleEditorRecordAfterWrite(
       seen.add(recordId)
       const siblings = editorModelSiblingTabs(state, file)
       const original = siblings.some((peer) => viewIds.includes(peer.id))
-      const draft = state.editorDrafts[file.id]
+      const liveText = original && !discarded ? undoneModelText(state, file, content) : undefined
+      const draft = state.editorDrafts[file.id] ?? liveText
       const isDirty = discarded
         ? file.isDirty
         : (draft === undefined ? !original && file.isDirty : draft !== content) ||
@@ -91,6 +106,8 @@ export function settleEditorRecordAfterWrite(
         moved.push(peer)
         if (!isDirty && !discarded) {
           delete editorDrafts[peer.id]
+        } else if (liveText !== undefined) {
+          editorDrafts[peer.id] = liveText
         }
       }
       next = {

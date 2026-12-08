@@ -116,7 +116,7 @@ export async function adoptEditorSaveText(
   const survivor = editorBufferViewIds(store.getState(), recordId).find((id) => open.has(id))
   if (survivor !== undefined) {
     // Flush view-held typing before deciding whether the formatter's input is still current.
-    await flushEditorViewsForSave(store.getState, survivor)
+    const flushed = await flushEditorViewsForSave(store.getState, survivor)
     beforeAdopt?.()
     const state = store.getState()
     const draft = state.editorDrafts[survivor]
@@ -128,7 +128,14 @@ export async function adoptEditorSaveText(
       const { model } = file ? openSaveModel(state, file) : { model: undefined }
       const modelCurrent =
         !model || normalizeToModelEol(before, model, model.getValue()) === model.getValue()
-      if (file && !file.isDirty && modelCurrent && !hasPendingEditorBufferChange(state, survivor)) {
+      // A frame that kept edits back is invisible here, so the buffer is not yet the latest.
+      if (
+        file &&
+        flushed &&
+        !file.isDirty &&
+        modelCurrent &&
+        !hasPendingEditorBufferChange(state, survivor)
+      ) {
         writeSaveTextToBuffer(state, file, after, finalLineEnding(after, model?.getEOL()))
       }
     }

@@ -54,7 +54,8 @@ export function editorSaveHookWanted(): boolean {
 export async function applyEditorSavePluginHook(
   store: AppStoreApi,
   file: OpenFile,
-  text: string
+  text: string,
+  assertCurrent?: () => void
 ): Promise<string> {
   const run = window.api?.plugins?.editorSaveHook
   if (!run) {
@@ -71,7 +72,7 @@ export async function applyEditorSavePluginHook(
   if (decision.kind === 'deny') {
     throw new EditorSaveDeniedByPluginError(decision.pluginKey, decision.reason)
   }
-  return adoptEditorSaveText(store, recordId, text, decision.text ?? text)
+  return adoptEditorSaveText(store, recordId, text, decision.text ?? text, assertCurrent)
 }
 
 /** The hook for a save the person asked for, or null (no plugin listens, or an autosave or
@@ -81,12 +82,13 @@ export function editorSavePluginHook(
   store: AppStoreApi,
   file: OpenFile,
   trigger: EditorSaveTrigger,
-  text: string
+  text: string,
+  assertCurrent?: () => void
 ): Promise<string> | null {
   return (trigger === 'user' || trigger === 'overwrite' || trigger === 'convert') &&
     // Bytes documents (images, binaries edited by plugin editors) are not text to transform.
     !hasEditorBytesDraft(file.id) &&
     editorSaveHookWanted()
-    ? applyEditorSavePluginHook(store, file, text)
+    ? applyEditorSavePluginHook(store, file, text, assertCurrent)
     : null
 }
